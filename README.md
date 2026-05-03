@@ -7,7 +7,8 @@
 - Linear-mirrored UI was originated from [linear-gratis](https://github.com/curiousgeorgios/linear-gratis)
 
 ## Limitation
-- Unlike Symphony using AI Agent as Orchestrator, this project relys on state machine('Conductor')
+- Unlike Symphony, this project doesn't poll issues from Linear.
+- Project reacts to the entry of issue on the column "Todo", and run state machine('Conductor') without priority/dependency analysis
 - Project is using claude code / codex's cli commands in headless mode
 
 
