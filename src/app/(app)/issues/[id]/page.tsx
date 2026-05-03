@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState, use } from 'react';
+import { useCallback, useEffect, useState, use } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
 import { PriorityIcon } from '@/components/priority-icon';
 import { StatusIcon } from '@/components/status-icon';
 import { priorityToNumber, priorityLabel } from '@/lib/priority';
+import type { IssueEvent } from '@/lib/issue-events';
 import { ArrowLeft, Trash2, Send, Layers, Plus, Check, X } from 'lucide-react';
 
 type Label = { id: string; name: string; color: string };
@@ -318,32 +319,56 @@ export default function IssueDetailPage({ params }: { params: Promise<{ id: stri
   const [comment, setComment] = useState('');
   const [savingComment, setSavingComment] = useState(false);
 
-  useEffect(() => {
-    async function load() {
-      const [issueRes] = await Promise.all([fetch(`/api/issues/${id}`)]);
-      const { data } = await issueRes.json() as { data: Issue };
-      setIssue(data);
-      setTitle(data.title);
-      setDescription(data.description ?? '');
-
-      const [statusRes, projectsRes, labelsRes, membersRes] = await Promise.all([
-        fetch(`/api/statuses?teamId=${data.teamId}`),
-        fetch(`/api/projects?teamId=${data.teamId}`),
-        fetch(`/api/labels?teamId=${data.teamId}`),
-        fetch(`/api/teams/${data.teamId}/members`),
-      ]);
-      const { data: s } = await statusRes.json() as { data: Status[] };
-      const { data: proj } = await projectsRes.json() as { data: Project[] };
-      const { data: lbl } = await labelsRes.json() as { data: Label[] };
-      const { data: members } = await membersRes.json() as { data: User[] };
-      setStatuses(s);
-      setProjects(proj);
-      setTeamLabels(lbl);
-      setTeamUsers(members);
-      setLoading(false);
+  const load = useCallback(async (showLoading = true) => {
+    if (showLoading) setLoading(true);
+    const issueRes = await fetch(`/api/issues/${id}`);
+    if (issueRes.status === 404) {
+      router.push('/issues');
+      return;
     }
-    load();
-  }, [id]);
+
+    const { data } = await issueRes.json() as { data: Issue };
+    setIssue(data);
+    setTitle(data.title);
+    setDescription(data.description ?? '');
+
+    const [statusRes, projectsRes, labelsRes, membersRes] = await Promise.all([
+      fetch(`/api/statuses?teamId=${data.teamId}`),
+      fetch(`/api/projects?teamId=${data.teamId}`),
+      fetch(`/api/labels?teamId=${data.teamId}`),
+      fetch(`/api/teams/${data.teamId}/members`),
+    ]);
+    const { data: s } = await statusRes.json() as { data: Status[] };
+    const { data: proj } = await projectsRes.json() as { data: Project[] };
+    const { data: lbl } = await labelsRes.json() as { data: Label[] };
+    const { data: members } = await membersRes.json() as { data: User[] };
+    setStatuses(s);
+    setProjects(proj);
+    setTeamLabels(lbl);
+    setTeamUsers(members);
+    setLoading(false);
+  }, [id, router]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  useEffect(() => {
+    const source = new EventSource('/api/issues/stream');
+    source.onmessage = event => {
+      const issueEvent = JSON.parse(event.data) as IssueEvent;
+      if (issueEvent.issueId !== id) return;
+
+      if (issueEvent.type === 'issue.deleted') {
+        router.push('/issues');
+        return;
+      }
+
+      void load(false);
+    };
+
+    return () => source.close();
+  }, [id, load, router]);
 
   async function saveTitle() {
     if (!issue || title === issue.title) return;

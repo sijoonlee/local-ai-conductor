@@ -9,6 +9,7 @@ import { StatusIcon } from '@/components/status-icon';
 import { KanbanBoard, type KanbanIssue, type KanbanStatus } from '@/components/kanban-board';
 import { priorityToNumber } from '@/lib/priority';
 import { compileViewQuery } from '@/lib/view-query';
+import type { IssueEvent } from '@/lib/issue-events';
 import { Plus, ChevronDown, ChevronRight, LayoutList, Kanban } from 'lucide-react';
 
 type Label = { id: string; name: string; color: string };
@@ -112,9 +113,9 @@ export default function IssuesPage() {
   const [newTitle, setNewTitle] = useState('');
   const [view, setView] = useState<'list' | 'board'>('board');
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (showLoading = true) => {
     if (!activeTeam) return;
-    setLoading(true);
+    if (showLoading) setLoading(true);
     const [issuesRes, statusesRes] = await Promise.all([
       fetch(`/api/issues?teamId=${activeTeam.id}`),
       fetch(`/api/statuses?teamId=${activeTeam.id}`),
@@ -127,6 +128,20 @@ export default function IssuesPage() {
   }, [activeTeam]);
 
   useEffect(() => { load(); }, [load]);
+
+  useEffect(() => {
+    if (!activeTeam) return;
+
+    const source = new EventSource('/api/issues/stream');
+    source.onmessage = event => {
+      const issueEvent = JSON.parse(event.data) as IssueEvent;
+      if (issueEvent.teamId === activeTeam.id) {
+        void load(false);
+      }
+    };
+
+    return () => source.close();
+  }, [activeTeam, load]);
 
   const { visibleIssues, queryError } = useMemo(() => {
     if (!query.trim()) return { visibleIssues: issues, queryError: null };

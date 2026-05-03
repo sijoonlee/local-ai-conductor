@@ -1,11 +1,12 @@
 'use client';
 
-import { useEffect, useState, use } from 'react';
+import { useCallback, useEffect, useState, use } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { StatusIcon } from '@/components/status-icon';
 import { PriorityIcon } from '@/components/priority-icon';
 import { priorityToNumber } from '@/lib/priority';
+import type { IssueEvent } from '@/lib/issue-events';
 import { ArrowLeft, Trash2, X, ChevronDown } from 'lucide-react';
 import { DatePicker } from '@/components/date-picker';
 
@@ -20,6 +21,7 @@ type Issue = {
 
 type Project = {
   id: string;
+  teamId: string;
   name: string;
   description: string | null;
   status: string;
@@ -53,26 +55,45 @@ export default function ProjectDetailPage({ params }: { params: Promise<{ id: st
   const [allRoadmaps, setAllRoadmaps] = useState<Roadmap[]>([]);
   const [roadmapPickerOpen, setRoadmapPickerOpen] = useState(false);
 
-  useEffect(() => {
-    async function load() {
-      const [projRes, issuesRes, roadmapsRes] = await Promise.all([
-        fetch(`/api/projects/${id}`),
-        fetch(`/api/issues?projectId=${id}`),
-        fetch(`/api/roadmaps`),
-      ]);
-      const { data: proj } = await projRes.json() as { data: Project };
-      const { data: iss } = await issuesRes.json() as { data: Issue[] };
-      const { data: allR } = await roadmapsRes.json() as { data: Roadmap[] };
-      setProject(proj);
-      setIssues(iss);
-      setName(proj.name);
-      setDescription(proj.description ?? '');
-      setWorkingDirectory(proj.workingDirectory);
-      setAllRoadmaps(allR);
-      setLoading(false);
-    }
-    load();
+  const load = useCallback(async (showLoading = true) => {
+    if (showLoading) setLoading(true);
+    const [projRes, issuesRes, roadmapsRes] = await Promise.all([
+      fetch(`/api/projects/${id}`),
+      fetch(`/api/issues?projectId=${id}`),
+      fetch(`/api/roadmaps`),
+    ]);
+    const { data: proj } = await projRes.json() as { data: Project };
+    const { data: iss } = await issuesRes.json() as { data: Issue[] };
+    const { data: allR } = await roadmapsRes.json() as { data: Roadmap[] };
+    setProject(proj);
+    setIssues(iss);
+    setName(proj.name);
+    setDescription(proj.description ?? '');
+    setWorkingDirectory(proj.workingDirectory);
+    setAllRoadmaps(allR);
+    setLoading(false);
   }, [id]);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const projectTeamId = project?.teamId;
+
+  useEffect(() => {
+    if (!projectTeamId) return;
+
+    const source = new EventSource('/api/issues/stream');
+    source.onmessage = event => {
+      const issueEvent = JSON.parse(event.data) as IssueEvent;
+      const projectMembershipChanged = issueEvent.teamId === projectTeamId && issueEvent.changedFields.includes('projectId');
+      if (issueEvent.projectId === id || projectMembershipChanged) {
+        void load(false);
+      }
+    };
+
+    return () => source.close();
+  }, [id, load, projectTeamId]);
 
   useEffect(() => {
     async function loadAssigned() {

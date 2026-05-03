@@ -59,8 +59,21 @@
 ### Prerequisites
 
 - Node.js 18+
-- Docker (for local Postgres)
+- Docker (for local Postgres). `npm run dev:all` expects `docker` to run without `sudo`.
 - Claude code CLI or Codex CLI installed locally
+
+If Docker requires `sudo`, add your user to the Docker group, then log out and back in:
+
+```bash
+sudo groupadd docker
+sudo usermod -aG docker "$USER"
+```
+
+Verify with:
+
+```bash
+docker ps
+```
 
 ### 1. Install dependencies
 
@@ -68,52 +81,50 @@
 npm install
 ```
 
-### 2. Start the database
-
-```bash
-docker-compose up -d
-```
-
-Starts a Postgres 16 container on port 5432:
-- **Database:** `linearclone`
-- **User:** `postgres`
-- **Password:** `postgres`
-
-### 3. Configure environment
+### 2. Configure environment
 
 ```bash
 cp .env.example .env.local
 ```
 
-`.env.local` only needs one variable:
+`.env.local` only needs one variable for the default local setup:
 
 ```env
 DATABASE_URL=postgresql://postgres:postgres@localhost:5432/linearclone
 ```
 
-### 4. Run migrations
+### 3. Start everything
 
 ```bash
+npm run dev:all
+```
+
+This command:
+- starts the Postgres Docker container
+- waits for Postgres to accept connections
+- runs migrations
+- runs `db:seed` only when the database has no users yet
+- starts the Next.js web server
+- starts the conductor after the web server is ready
+
+The app opens at [http://localhost:3000](http://localhost:3000).
+
+### Manual startup
+
+If you prefer to run each process yourself:
+
+```bash
+docker-compose up -d
 npm run db:migrate
-```
-
-### 5. Seed sample data (optional)
-
-```bash
-npm run db:seed
-```
-
-Creates a default user, team, statuses, labels, project, issues, schedule, and roadmap.
-
-### 6. Start the dev server & conductor
-
-```bash
+npm run db:seed # initial database only
 npm run dev
 ```
 
-Opens at [http://localhost:3000](http://localhost:3000) and redirects to `/issues`.
+Then start the conductor in another terminal after the web server is ready:
 
-If no user exists yet, click **Register** in the sidebar to create one, then go to **Teams** to join a team.
+```bash
+npm run conductor
+```
 
 ### Running the conductor
 
@@ -125,24 +136,19 @@ When a registered cron job fires, the conductor inserts a pending `cron_task`; t
 
 Scheduled tasks and cron-expression conversion use the AI agent selected on the schedule. The app currently supports Claude CLI and Codex CLI agent users.
 
-After web-server is ready, please start conductor in another terminal
-
-```bash
-npm run conductor
-```
-
-The conductor reads `DATABASE_URL` from the environment (same as the web server). Optionally set `WEB_SERVER_URL` if the web server is not on `http://localhost:3000`.
+`npm run dev:all` starts the conductor automatically after the web server is ready. If you run it manually, the conductor reads `DATABASE_URL` from the environment. Optionally set `WEB_SERVER_URL` if the web server is not on `http://localhost:3000`.
 
 ## Scripts
 
 | Script | Description |
 |--------|-------------|
 | `npm run dev` | Start development server |
+| `npm run dev:all` | Start Docker Postgres, migrate/seed when needed, web server, and conductor |
 | `npm run build` | Build for production |
 | `npm run start` | Start production server |
 | `npm run db:migrate` | Apply pending migrations to the database |
 | `npm run db:studio` | Open Drizzle Studio (visual DB browser) |
-| `npm run db:seed` | Seed the database with sample data |
+| `npm run db:seed` | Restore `src/db/snapshot.sql` into the database |
 | `npm run conductor` | Start the conductor |
 
 ## Database Schema
@@ -198,6 +204,7 @@ All routes return `{ data: ... }` on success or `{ error: "..." }` on failure.
 | `/api/teams/[id]/members/[userId]` | DELETE | Remove a member |
 | `/api/projects` | GET, POST | List (filter by `teamId`) / create |
 | `/api/projects/[id]` | GET, PATCH, DELETE | Project detail |
+| `/api/projects/[id]/roadmaps` | GET | Roadmaps assigned to a project |
 | `/api/statuses` | GET, POST | List (filter by `teamId`) / create |
 | `/api/statuses/[id]` | PATCH, DELETE | Update / delete status |
 | `/api/labels` | GET, POST | List (filter by `teamId`) / create |
@@ -205,13 +212,25 @@ All routes return `{ data: ... }` on success or `{ error: "..." }` on failure.
 | `/api/issues` | GET, POST | List (filter by team/project/status/priority) / create |
 | `/api/issues/[id]` | GET, PATCH, DELETE | Issue detail with labels, comments, history |
 | `/api/issues/[id]/comments` | GET, POST | Issue comments |
+| `/api/issues/stream` | GET | SSE stream for issue create/update/delete events |
 | `/api/comments/[id]` | PATCH, DELETE | Edit / delete comment |
 | `/api/roadmaps` | GET, POST | List / create roadmaps |
 | `/api/roadmaps/[id]` | GET, PATCH, DELETE | Roadmap detail with projects |
+| `/api/roadmaps/[id]/projects` | POST | Add a project to a roadmap |
+| `/api/roadmaps/[id]/projects/[projectId]` | DELETE | Remove a project from a roadmap |
 | `/api/schedules` | GET, POST | List / create schedules |
 | `/api/schedules/[id]` | GET, PATCH, DELETE | Schedule detail |
-| `/api/cron-tasks` | GET | List cron task execution history |
-| `/api/cron-tasks/[id]` | GET | Single cron task |
+| `/api/schedules/[id]/run` | POST | Trigger a schedule run |
+| `/api/cron-expression` | POST | Ask the conductor to convert natural language into a cron expression |
+| `/api/cron-tasks` | GET, POST | List cron task execution history / create a cron task |
+| `/api/cron-tasks/[id]` | GET, PATCH | Single cron task / update status and output |
+| `/api/views` | GET, POST | List (filter by `teamId`) / create saved views |
+| `/api/views/[id]` | GET, PATCH, DELETE | Saved view detail |
+| `/api/settings` | GET, PATCH | Read / upsert app settings |
+| `/api/notifications` | GET, POST, DELETE | List, create, or clear notifications |
+| `/api/notifications/read` | POST | Mark all notifications as read |
+| `/api/notifications/stream` | GET | SSE stream for notification events |
+| `/api/hello` | GET | Health-check/demo response |
 
 ## CDC Architecture (Schedule Execution)
 
