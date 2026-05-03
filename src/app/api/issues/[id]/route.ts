@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { issues, issueStatuses, issueLabels, labels, projects, comments, issueHistory, users } from '@/db/schema';
 import { eq } from 'drizzle-orm';
+import { publishIssueEvent } from '@/lib/issue-events';
 
 type Params = { params: Promise<{ id: string }> };
 
@@ -74,6 +75,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     assigneeId: string | null;
     estimate: number | null;
     dueDate: string | null;
+    sortOrder: number;
     labelIds: string[];
   }>;
 
@@ -89,7 +91,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   }).where(eq(issues.id, id)).returning();
 
   // Record history for key field changes
-  const tracked = ['title', 'statusId', 'priority', 'projectId', 'estimate'] as const;
+  const tracked = ['title', 'statusId', 'priority', 'projectId', 'estimate', 'sortOrder'] as const;
   const historyEntries = tracked
     .filter(f => fields[f] !== undefined && String(fields[f]) !== String(current[f]))
     .map(f => ({ issueId: id, field: f, oldValue: String(current[f] ?? ''), newValue: String(fields[f] ?? '') }));
@@ -105,11 +107,61 @@ export async function PATCH(req: NextRequest, { params }: Params) {
     }
   }
 
+  const changedFields = Object.keys(fields);
+  if (dueDate !== undefined) changedFields.push('dueDate');
+  if (labelIds !== undefined) changedFields.push('labelIds');
+
+  const currentLabelIds = labelIds ?? (
+    await db
+      .select({ labelId: issueLabels.labelId })
+      .from(issueLabels)
+      .where(eq(issueLabels.issueId, id))
+  ).map(row => row.labelId);
+
+  publishIssueEvent({
+    type: 'issue.updated',
+    issueId: updated.id,
+    teamId: updated.teamId,
+    statusId: updated.statusId,
+    sortOrder: updated.sortOrder,
+    assigneeId: updated.assigneeId,
+    projectId: updated.projectId,
+    priority: updated.priority,
+    labelIds: currentLabelIds,
+    changedFields,
+    updatedAt: updated.updatedAt.toISOString(),
+  });
+
   return NextResponse.json({ data: updated });
 }
 
 export async function DELETE(_req: NextRequest, { params }: Params) {
   const { id } = await params;
+  const [current] = await db.select().from(issues).where(eq(issues.id, id));
+  if (!current) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+
+  const currentLabelIds = (
+    await db
+      .select({ labelId: issueLabels.labelId })
+      .from(issueLabels)
+      .where(eq(issueLabels.issueId, id))
+  ).map(row => row.labelId);
+
   await db.delete(issues).where(eq(issues.id, id));
+
+  publishIssueEvent({
+    type: 'issue.deleted',
+    issueId: current.id,
+    teamId: current.teamId,
+    statusId: current.statusId,
+    sortOrder: current.sortOrder,
+    assigneeId: current.assigneeId,
+    projectId: current.projectId,
+    priority: current.priority,
+    labelIds: currentLabelIds,
+    changedFields: ['deleted'],
+    updatedAt: new Date().toISOString(),
+  });
+
   return NextResponse.json({ success: true });
 }

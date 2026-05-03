@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { db } from '@/db';
 import { issues, issueStatuses, issueLabels, labels, projects, users } from '@/db/schema';
 import { eq, and, inArray } from 'drizzle-orm';
+import { publishIssueEvent } from '@/lib/issue-events';
 
 export async function GET(req: NextRequest) {
   const { searchParams } = new URL(req.url);
@@ -85,6 +86,7 @@ export async function POST(req: NextRequest) {
     projectId?: string;
     estimate?: number;
     dueDate?: string;
+    sortOrder?: number;
     labelIds?: string[];
   };
   if (!body.teamId || !body.statusId || !body.title) {
@@ -98,12 +100,27 @@ export async function POST(req: NextRequest) {
     priority: body.priority ?? 'no_priority',
     projectId: body.projectId,
     estimate: body.estimate,
+    sortOrder: body.sortOrder,
     dueDate: body.dueDate ? new Date(body.dueDate) : undefined,
   }).returning();
 
   if (body.labelIds && body.labelIds.length > 0) {
     await db.insert(issueLabels).values(body.labelIds.map(labelId => ({ issueId: row.id, labelId })));
   }
+
+  publishIssueEvent({
+    type: 'issue.created',
+    issueId: row.id,
+    teamId: row.teamId,
+    statusId: row.statusId,
+    sortOrder: row.sortOrder,
+    assigneeId: row.assigneeId,
+    projectId: row.projectId,
+    priority: row.priority,
+    labelIds: body.labelIds ?? [],
+    changedFields: ['teamId', 'statusId', 'title', 'description', 'priority', 'projectId', 'estimate', 'dueDate', 'sortOrder', 'labelIds'],
+    updatedAt: row.updatedAt.toISOString(),
+  });
 
   return NextResponse.json({ data: row }, { status: 201 });
 }
