@@ -1,11 +1,12 @@
 import { mkdir, writeFile } from 'fs/promises';
 import path from 'path';
 import { type ApiClient } from './api-client';
+import { type AgentUserRow } from './agent-runner';
 import {
-  commandForAgentCliWithNormalization,
-  runAgent,
-  type AgentUserRow,
-} from './agent-runner';
+  runIssueAgent,
+  closeCodexIssueSession,
+  closeAllCodexIssueSessions,
+} from './codex-issue-runner';
 import {
   slugifyIssue,
   artifactPath,
@@ -15,7 +16,6 @@ import {
   appendRunLog,
   readRunLog,
   countPhaseAttempts,
-  type RunLogEntry,
 } from './artifacts';
 
 type IssueDetailRow = {
@@ -34,6 +34,7 @@ type IssueDetailRow = {
   assigneeAgentCli: string | null;
   assigneeAgentModel: string | null;
   assigneePermissionMode: string | null;
+  assigneeCodexSessionMode: string | null;
 };
 
 type IssueStatusRow = {
@@ -79,6 +80,7 @@ function agentUserFrom(issue: IssueDetailRow): AgentUserRow {
     agentCli: issue.assigneeAgentCli,
     agentModel: issue.assigneeAgentModel,
     permissionMode: issue.assigneePermissionMode,
+    codexSessionMode: issue.assigneeCodexSessionMode,
   };
 }
 
@@ -230,10 +232,8 @@ async function handlePlanning(
   await writeFile(issuePath, buildIssueMarkdown(issue), 'utf8');
 
   const prompt = buildPlanningPrompt(issue, issuePath, planPath);
-  const spec = commandForAgentCliWithNormalization(agentUser, prompt);
-
-  console.log(`[issue:${issue.id}] planning with ${spec.command}`);
-  await runAgent(spec, workingDir, AGENT_TIMEOUT_MS);
+  console.log(`[issue:${issue.id}] planning with ${agentUser.agentCli ?? 'unknown'}`);
+  await runIssueAgent(agentUser, prompt, workingDir, AGENT_TIMEOUT_MS, issue.id);
 
   const plan = await readRequiredArtifact(planPath);
   await postComment(issue.id, plan, api);
@@ -271,8 +271,7 @@ async function handlePlanReview(
   console.log(`[issue:${issue.id}] plan review started`);
 
   const prompt = buildPlanReviewPrompt(issue, issuePath, planPath, reviewPath);
-  const spec = commandForAgentCliWithNormalization(agentUser, prompt);
-  await runAgent(spec, workingDir, AGENT_TIMEOUT_MS);
+  await runIssueAgent(agentUser, prompt, workingDir, AGENT_TIMEOUT_MS, issue.id);
 
   const reviewContent = await readRequiredArtifact(reviewPath);
   const decision = parseDecision(reviewContent);
@@ -336,8 +335,7 @@ async function handleCoding(
     console.log(`[issue:${issue.id}] coding started`);
 
     const prompt = buildCodingPrompt(issue, issuePath, planPath, planReviewPath, implementationPath);
-    const spec = commandForAgentCliWithNormalization(agentUser, prompt);
-    await runAgent(spec, workingDir, AGENT_TIMEOUT_MS);
+    await runIssueAgent(agentUser, prompt, workingDir, AGENT_TIMEOUT_MS, issue.id);
 
     const implementation = await readRequiredArtifact(implementationPath);
     await postComment(issue.id, implementation, api);
@@ -385,8 +383,7 @@ async function handleCodeReview(
   const prompt = buildCodeReviewPrompt(
     issue, issuePath, planPath, planReviewPath, implementationPath, codeReviewPath,
   );
-  const spec = commandForAgentCliWithNormalization(agentUser, prompt);
-  await runAgent(spec, workingDir, AGENT_TIMEOUT_MS);
+  await runIssueAgent(agentUser, prompt, workingDir, AGENT_TIMEOUT_MS, issue.id);
 
   const reviewContent = await readRequiredArtifact(codeReviewPath);
   const decision = parseDecision(reviewContent);
@@ -532,14 +529,17 @@ export async function dispatchIssue(issueId: string, api: ApiClient): Promise<vo
     const terminalTypes = ['backlog', 'done', 'cancelled'];
     if (terminalTypes.includes(issue.statusType ?? '')) {
       console.log(`[issue:${issueId}] dispatch skipped; status is terminal (${issue.statusName})`);
+      closeCodexIssueSession(issueId);
       return;
     }
     if (!issue.projectId) {
       console.log(`[issue:${issueId}] dispatch skipped; project is required`);
+      closeCodexIssueSession(issueId);
       return;
     }
     if (issue.assigneeType !== 'agent' || !issue.assigneeAgentCli) {
       console.log(`[issue:${issueId}] dispatch skipped; issue must be assigned to an AI agent user`);
+      closeCodexIssueSession(issueId);
       return;
     }
 
@@ -550,6 +550,7 @@ export async function dispatchIssue(issueId: string, api: ApiClient): Promise<vo
     }
     if (!workingDir) {
       console.log(`[issue:${issueId}] dispatch skipped; project working directory is required`);
+      closeCodexIssueSession(issueId);
       return;
     }
 
@@ -570,12 +571,16 @@ export async function dispatchIssue(issueId: string, api: ApiClient): Promise<vo
       await handleCodeReview(issue, workingDir, statuses, api);
     } else if (name === 'Code - Approved') {
       await handleCompletion(issue, workingDir, statuses, api);
+      closeCodexIssueSession(issueId);
     } else if (name === 'Plan - Disapproved') {
       await handlePlanRetry(issue, workingDir, statuses, api);
+      closeCodexIssueSession(issueId);
     } else if (name === 'Code - Disapproved') {
       await handleCodeRetry(issue, workingDir, statuses, api);
+      closeCodexIssueSession(issueId);
     } else {
       console.log(`[issue:${issueId}] dispatch skipped; no handler for status "${name}"`);
+      closeCodexIssueSession(issueId);
     }
   } catch (err: unknown) {
     const e = err as { stdout?: string; stderr?: string; message?: string };
@@ -589,6 +594,7 @@ export async function dispatchIssue(issueId: string, api: ApiClient): Promise<vo
         type: 'error',
       }),
     }).catch(() => {});
+    closeCodexIssueSession(issueId);
   } finally {
     activeIssueRuns.delete(issueId);
     if (pendingDispatch.delete(issueId)) {
@@ -600,3 +606,6 @@ export async function dispatchIssue(issueId: string, api: ApiClient): Promise<vo
     }
   }
 }
+
+process.once('SIGINT', closeAllCodexIssueSessions);
+process.once('SIGTERM', closeAllCodexIssueSessions);

@@ -60,6 +60,7 @@ type UserEntry = {
   agentModel: string | null;
   agentCli: string | null;
   permissionMode: string | null;
+  codexSessionMode: string;
 };
 
 function UserAvatar({ user, size = 6 }: { user: { name: string; avatarUrl: string | null }; size?: number }) {
@@ -132,6 +133,12 @@ const PERMISSION_MODES_BY_CLI = {
   claude: ['ask', 'auto', 'accept-edits', 'plan'],
   codex: ['ask', 'auto', 'plan'],
 } satisfies Record<AgentCliOption, string[]>;
+const CODEX_SESSION_MODES = ['per_invocation', 'workflow_chain'] as const;
+type CodexSessionMode = typeof CODEX_SESSION_MODES[number];
+const CODEX_SESSION_MODE_LABELS = {
+  per_invocation: 'Per invocation',
+  workflow_chain: 'Workflow chain',
+} satisfies Record<CodexSessionMode, string>;
 
 function isAgentCliOption(value: string): value is AgentCliOption {
   return AGENT_CLI_OPTIONS.includes(value as AgentCliOption);
@@ -141,11 +148,28 @@ function normalizeAgentCliOption(value: string | null | undefined): AgentCliOpti
   return value && isAgentCliOption(value) ? value : 'claude';
 }
 
+function isCodexSessionMode(value: string | null | undefined): value is CodexSessionMode {
+  return CODEX_SESSION_MODES.includes(value as CodexSessionMode);
+}
+
+function normalizeCodexSessionMode(value: string | null | undefined): CodexSessionMode {
+  return isCodexSessionMode(value) ? value : 'per_invocation';
+}
+
+function agentDetails(user: Pick<UserEntry, 'agentCli' | 'agentModel' | 'permissionMode' | 'codexSessionMode'>) {
+  const parts = [user.agentCli, user.agentModel, user.permissionMode];
+  if (user.agentCli === 'codex') {
+    parts.push(CODEX_SESSION_MODE_LABELS[normalizeCodexSessionMode(user.codexSessionMode)]);
+  }
+  return parts.filter(Boolean).join(' · ');
+}
+
 function RegisterAgentForm({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
   const [name, setName] = useState('');
   const [agentCli, setAgentCli] = useState<AgentCliOption>('claude');
   const [agentModel, setAgentModel] = useState('claude-sonnet-4-6');
   const [permissionMode, setPermissionMode] = useState('ask');
+  const [codexSessionMode, setCodexSessionMode] = useState<CodexSessionMode>('per_invocation');
   const [saving, setSaving] = useState(false);
   const agentModels = AGENT_MODELS_BY_CLI[agentCli];
   const permissionModes = PERMISSION_MODES_BY_CLI[agentCli];
@@ -172,6 +196,7 @@ function RegisterAgentForm({ onDone, onCancel }: { onDone: () => void; onCancel:
         agentCli,
         agentModel,
         permissionMode,
+        codexSessionMode,
       }),
     });
     setSaving(false);
@@ -209,6 +234,15 @@ function RegisterAgentForm({ onDone, onCancel }: { onDone: () => void; onCancel:
       >
         {permissionModes.map(m => <option key={m} value={m}>{m}</option>)}
       </select>
+      {agentCli === 'codex' && (
+        <select
+          value={codexSessionMode}
+          onChange={e => setCodexSessionMode(normalizeCodexSessionMode(e.target.value))}
+          className="w-full px-2 py-1 text-xs bg-background border border-border rounded outline-none focus:ring-1 focus:ring-ring"
+        >
+          {CODEX_SESSION_MODES.map(m => <option key={m} value={m}>{CODEX_SESSION_MODE_LABELS[m]}</option>)}
+        </select>
+      )}
       <div className="flex gap-1.5 pt-0.5">
         <button
           type="submit"
@@ -236,6 +270,7 @@ function UserDisplay() {
   const [editingAgentCli, setEditingAgentCli] = useState<AgentCliOption>('claude');
   const [editingAgentModel, setEditingAgentModel] = useState('claude-sonnet-4-6');
   const [editingPermissionMode, setEditingPermissionMode] = useState('ask');
+  const [editingCodexSessionMode, setEditingCodexSessionMode] = useState<CodexSessionMode>('per_invocation');
   const [savingName, setSavingName] = useState(false);
 
   function openMenu() {
@@ -269,6 +304,7 @@ function UserDisplay() {
     setEditingAgentCli(cli);
     setEditingAgentModel(currentUser?.agentModel ?? AGENT_MODELS_BY_CLI[cli][0]);
     setEditingPermissionMode(currentUser?.permissionMode ?? PERMISSION_MODES_BY_CLI[cli][0]);
+    setEditingCodexSessionMode(normalizeCodexSessionMode(currentUser?.codexSessionMode));
     setRegistering(false);
     setRegisteringAgent(false);
     setConfirmDelete(false);
@@ -346,6 +382,7 @@ function UserDisplay() {
                           agentCli: editingAgentCli,
                           agentModel: editingAgentModel,
                           permissionMode: editingPermissionMode,
+                          codexSessionMode: editingCodexSessionMode,
                         }
                       : { name: editingName.trim() };
                     const res = await fetch(`/api/users/${currentUser.id}`, {
@@ -393,6 +430,15 @@ function UserDisplay() {
                         >
                           {PERMISSION_MODES_BY_CLI[editingAgentCli].map(m => <option key={m} value={m}>{m}</option>)}
                         </select>
+                        {editingAgentCli === 'codex' && (
+                          <select
+                            value={editingCodexSessionMode}
+                            onChange={e => setEditingCodexSessionMode(normalizeCodexSessionMode(e.target.value))}
+                            className="w-full px-1.5 py-0.5 text-xs bg-background border border-border rounded outline-none focus:ring-1 focus:ring-ring"
+                          >
+                            {CODEX_SESSION_MODES.map(m => <option key={m} value={m}>{CODEX_SESSION_MODE_LABELS[m]}</option>)}
+                          </select>
+                        )}
                       </div>
                     )}
                   </div>
@@ -411,7 +457,7 @@ function UserDisplay() {
                     <p className="text-xs text-muted-foreground truncate">{currentUser.email}</p>
                     {currentUser.type === 'agent' && (
                       <p className="text-xs text-muted-foreground truncate">
-                        {[currentUser.agentCli, currentUser.agentModel, currentUser.permissionMode].filter(Boolean).join(' · ')}
+                        {agentDetails(currentUser)}
                       </p>
                     )}
                   </div>
@@ -437,7 +483,7 @@ function UserDisplay() {
                     <p className="text-xs text-muted-foreground truncate">{u.email}</p>
                     {u.type === 'agent' && (
                       <p className="text-xs text-muted-foreground truncate">
-                        {[u.agentCli, u.agentModel, u.permissionMode].filter(Boolean).join(' · ')}
+                        {agentDetails(u)}
                       </p>
                     )}
                   </div>

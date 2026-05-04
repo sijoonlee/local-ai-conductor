@@ -16,7 +16,7 @@ export async function PATCH(req: NextRequest, { params }: Params) {
   const { id } = await params;
   const body = await req.json() as Partial<{
     name: string; email: string; avatarUrl: string;
-    agentModel: string; agentCli: string; permissionMode: string;
+    agentModel: string; agentCli: string; permissionMode: string; codexSessionMode: string;
   }>;
   const [row] = await db.update(users).set({ ...body, updatedAt: new Date() }).where(eq(users.id, id)).returning();
   if (!row) return NextResponse.json({ error: 'Not found' }, { status: 404 });

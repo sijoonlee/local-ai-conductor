@@ -11,6 +11,7 @@ export type User = {
   agentModel: string | null;
   agentCli: string | null;
   permissionMode: string | null;
+  codexSessionMode: string;
 };
 
 type UserContextValue = {

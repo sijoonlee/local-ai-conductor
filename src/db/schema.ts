@@ -50,6 +50,7 @@ export const users = pgTable('users', {
   agentModel: text('agent_model'),
   agentCli: text('agent_cli'),
   permissionMode: text('permission_mode'),
+  codexSessionMode: text('codex_session_mode').notNull().default('per_invocation'),
   createdAt: timestamp('created_at').defaultNow().notNull(),
   updatedAt: timestamp('updated_at').defaultNow().notNull(),
 });

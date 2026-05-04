@@ -7,6 +7,7 @@ export type AgentUserRow = {
   agentCli: string | null;
   agentModel: string | null;
   permissionMode: string | null;
+  codexSessionMode?: string | null;
 };
 
 export type CommandSpec = {
