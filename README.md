@@ -7,8 +7,8 @@
 - Linear-mirrored UI was originated from [linear-gratis](https://github.com/curiousgeorgios/linear-gratis)
 
 ## Limitation
-- Unlike Symphony using AI Agent as Orchestrator, this project relys on state machine('Conductor')
-- Project is using claude code / codex's cli commands in headless mode
+- Unlike Symphony letting AI Agent manage workflow, this project relys on deterministic state machine('Conductor')
+- Project is using claude code cli command / codex app-server
 
 
 ## Features
