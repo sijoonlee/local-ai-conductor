@@ -29,6 +29,7 @@ export async function GET(_req: NextRequest, { params }: Params) {
       assigneeAgentCli: users.agentCli,
       assigneeAgentModel: users.agentModel,
       assigneePermissionMode: users.permissionMode,
+      assigneeCodexSessionMode: users.codexSessionMode,
       statusId: issues.statusId,
       statusName: issueStatuses.name,
       statusColor: issueStatuses.color,

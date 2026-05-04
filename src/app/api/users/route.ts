@@ -16,6 +16,7 @@ export async function POST(req: NextRequest) {
     agentModel?: string;
     agentCli?: string;
     permissionMode?: string;
+    codexSessionMode?: string;
   };
   if (!body.name || !body.email) {
     return NextResponse.json({ error: 'name and email are required' }, { status: 400 });
@@ -28,6 +29,7 @@ export async function POST(req: NextRequest) {
     agentModel: body.agentModel,
     agentCli: body.agentCli,
     permissionMode: body.permissionMode,
+    codexSessionMode: body.codexSessionMode,
   }).returning();
   return NextResponse.json({ data: row }, { status: 201 });
 }
